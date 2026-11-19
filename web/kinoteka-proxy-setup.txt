@@ -1,0 +1,82 @@
+# Кинотека: прокси ПК — совместимое видео (H.264, HDR → SDR, в 4K) делает видеокарта этого компьютера, а не сервер.
+# Один раз на компьютер: вставить целиком в окно Windows PowerShell (обычное, не от администратора) и нажать Enter.
+# Скачивает Python (python.org) и ffmpeg 8.1 (сборка BtbN с GitHub; свежие сборки требуют для NVENC драйвер NVIDIA 610+,
+# которого нет для GTX 10xx, 8.1 — 570+) — ~200 МБ, с полосой прогресса — в %LOCALAPPDATA%\Kinoteka\proxy, сам прокси —
+# с сайта %SITE%; ставит ярлык «Кинотека прокси» в меню «Пуск» и запускает: значок в трее, возле часов (меню — состояние,
+# о программе, запуск при входе в Windows — по умолчанию выключен). Повторная вставка — обновление прокси.
+# Журнал: %LOCALAPPDATA%\Kinoteka\proxy\proxy.log. Удалить: значок → «Выход»; Remove-Item $env:LOCALAPPDATA\Kinoteka\proxy -Recurse;
+#   ярлык «Кинотека прокси» в меню «Пуск» — правой кнопкой → «Удалить»
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$site = '%SITE%'
+$dir = "$env:LOCALAPPDATA\Kinoteka\proxy"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+# Скачивание — curl.exe (есть в Windows 10 1803+): с полосой прогресса и быстрее Invoke-WebRequest; нет — Invoke-WebRequest
+function Get-File($url, $out) {
+  if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+    & curl.exe -L --fail -# -o $out $url
+    if ($LASTEXITCODE -ne 0) { throw "Не скачалось: $url" }
+  } else {
+    Invoke-WebRequest -UseBasicParsing $url -OutFile $out
+  }
+}
+Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -like '*kinoteka-proxy*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+if (-not (Test-Path "$dir\python\pythonw.exe")) {
+  Write-Host 'Скачиваю Python (~10 МБ)...'
+  Get-File 'https://www.python.org/ftp/python/3.13.3/python-3.13.3-embed-amd64.zip' "$dir\python.zip"
+  Expand-Archive "$dir\python.zip" "$dir\python" -Force
+  Remove-Item "$dir\python.zip"
+}
+Get-Process ffmpeg -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dir\ffmpeg.exe" } | Stop-Process -Force
+$ff = 'n8.1'
+if ((Get-Content "$dir\ffmpeg-build.txt" -ErrorAction SilentlyContinue) -ne $ff) {
+  Write-Host 'Скачиваю ffmpeg (~190 МБ)...'
+  $rel = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest'
+  try {
+    Get-File "$rel/ffmpeg-n8.1-latest-win64-gpl-8.1.zip" "$dir\ffmpeg.zip"
+  } catch {
+    Write-Host 'Сборки 8.1 на GitHub больше нет — беру свежую (NVENC в ней — только с драйвером NVIDIA 610+)' -ForegroundColor Yellow
+    Get-File "$rel/ffmpeg-master-latest-win64-gpl.zip" "$dir\ffmpeg.zip"
+    $ff = 'master'
+  }
+  Write-Host 'Распаковываю ffmpeg...'
+  Remove-Item "$dir\ffmpeg.exe" -Force -ErrorAction SilentlyContinue
+  # tar.exe (Windows 10 1803+) достаёт из архива один ffmpeg.exe за секунды; Expand-Archive распаковывает всё — минуты
+  if (Get-Command tar.exe -ErrorAction SilentlyContinue) { & tar.exe -xf "$dir\ffmpeg.zip" -C $dir --strip-components 2 '*/bin/ffmpeg.exe' }
+  if (-not (Test-Path "$dir\ffmpeg.exe")) {
+    Write-Host 'Распаковываю по-другому, это несколько минут...'
+    if (Test-Path "$dir\ffmpeg-tmp") { Remove-Item "$dir\ffmpeg-tmp" -Recurse -Force }
+    Expand-Archive "$dir\ffmpeg.zip" "$dir\ffmpeg-tmp" -Force
+    Move-Item (Get-ChildItem "$dir\ffmpeg-tmp" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName "$dir\ffmpeg.exe" -Force
+    Remove-Item "$dir\ffmpeg-tmp" -Recurse -Force
+  }
+  Remove-Item "$dir\ffmpeg.zip" -Force
+  Set-Content "$dir\ffmpeg-build.txt" $ff
+}
+Get-File "$site/static/kinoteka-proxy.py" "$dir\kinoteka-proxy.py"
+$run = "`"$dir\kinoteka-proxy.py`" --server $site"
+# Запуск при входе — только если включён галочкой в меню значка: прежние версии настройки включали его сами
+Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name KinotekaProxy -ErrorAction SilentlyContinue
+Write-Host 'Запускаю прокси. Если Windows спросит про доступ Python к сети — разрешите для частных сетей.'
+Start-Process "$dir\python\pythonw.exe" -ArgumentList $run -WorkingDirectory $dir
+Write-Host 'Прокси проверяет видеокарту...'
+$h = $null
+foreach ($i in 1..40) {
+  Start-Sleep 2
+  try { $h = Invoke-RestMethod -UseBasicParsing 'http://127.0.0.1:47800/hello'; if ($h.enc) { break } } catch { }
+}
+$sc = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Кинотека прокси.lnk'))
+$sc.TargetPath = "$dir\python\pythonw.exe"
+$sc.Arguments = $run
+$sc.WorkingDirectory = $dir
+$sc.IconLocation = "$dir\icons\ready.ico"
+$sc.Description = 'Кинотека: совместимое видео для плеера сайта делает этот компьютер'
+$sc.Save()
+if ($h.enc) {
+  Write-Host "Готово: кодер $($h.enc), перевод HDR $($h.pipe)." -ForegroundColor Green
+  Write-Host 'Значок «Кинотеки» — в трее, возле часов (бывает спрятан под стрелкой ^, его можно перетащить на панель).'
+  Write-Host 'Запускать прокси — ярлыком «Кинотека прокси» в меню «Пуск»; при входе в Windows — галочкой в меню значка. Окно можно закрыть.'
+} else {
+  Write-Host "Прокси не ответил или не нашёл видеокарту — подробности в $dir\proxy.log" -ForegroundColor Yellow
+}

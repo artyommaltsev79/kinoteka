@@ -1,0 +1,14 @@
+config.json
+overrides.json
+data/
+cache/
+reports/
+logs/
+tmp/
+snapshots/
+check/
+NOTES.md
+.venv/
+__pycache__/
+*.bak*
+.claude/settings.local.json

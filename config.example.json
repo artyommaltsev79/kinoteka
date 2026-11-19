@@ -1,0 +1,39 @@
+{
+  "server": "storage",
+  "username": "<пользователь SMB>",
+  "password": "<пароль SMB>",
+  "api_keys": [
+    "<ключ Kinopoisk API Unofficial>"
+  ],
+  "daily_limit": 500,
+  "site_reserve": 50,
+  "utc_offset": 7,
+  "web_port": 8080,
+  "home_nets": [
+    "192.168.1.0/24"
+  ],
+  "not_home": [
+    "192.168.1.1"
+  ],
+  "sources": [
+    {
+      "share": "Movie"
+    },
+    {
+      "share": "Downloads"
+    },
+    {
+      "share": "Video"
+    }
+  ],
+  "exclude": [
+    "_Природа и города",
+    "_Music"
+  ],
+  "series_dirs": [
+    "_Сериалы"
+  ],
+  "player": "pc",
+  "player_pcs": {},
+  "users": {}
+}
