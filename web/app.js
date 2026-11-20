@@ -990,6 +990,12 @@ function applyFilters() {
   filmsH.innerHTML = `${state.series.length ? "Фильмы и сериалы" : "Фильмы"} <small>${list.length}</small>`;
   hiddenByFilters(words, list.length);
   const box = $("#results");
+  if (!state.films.length && !state.series.length) {  // каталог пуст: новая установка — в мастер, иначе в сетевых папках ничего не нашлось
+    box.innerHTML = state.cat.empty
+      ? '<div class="empty"><b>Каталог пока пуст</b>Укажите сетевые папки с фильмами и ключ Кинопоиска — <a href="#/setup">настройка</a></div>'
+      : '<div class="empty"><b>В каталоге ничего нет</b>Проверьте <a href="#/admin/sources">сетевые папки</a> и <a href="#/updates">обновите каталог</a></div>';
+    return;
+  }
   if (!list.length) {
     const people = !$("#people-hits").hidden;
     box.innerHTML = `<div class="empty${people ? " small" : ""}"><b>${people ? "Фильмов не нашлось" : "Ничего не нашлось"}</b>`
@@ -3329,7 +3335,11 @@ async function pollStatus() {
 function renderHeader() {
   const q = state.quota;
   const el = $("#quota");
-  if (q) {
+  if (q && !q.limit) {  // ключей API нет
+    $(".quota-num", el).textContent = "нет ключа";
+    $(".quota-bar i", el).style.width = "0";
+    el.title = "Ключа API Кинопоиска нет — админка → «Ключи API»";
+  } else if (q) {
     const left = Math.max(0, q.limit - q.used);
     $(".quota-num", el).textContent = `${left}/${q.limit}`;
     $(".quota-bar i", el).style.width = `${(left / q.limit) * 100}%`;
@@ -3837,6 +3847,168 @@ const ADMIN_VIEWS = {
   },
 };
 
+// ---------------------------------------------------------------- мастер первой настройки
+
+/** Новая установка (каталога ещё нет — /api/catalog с empty): пароль админки, сетевые папки, ключ Кинопоиска и первое
+ *  обновление. Те же запросы, что в админке; пока пароль admin / admin не сменён, в админку входит сам. */
+const SETUP_STEPS = [["password", "Пароль"], ["sources", "Сетевые папки"], ["key", "Кинопоиск"], ["start", "Каталог"]];
+
+async function showSetup(step) {
+  const hash = location.hash;
+  let me, s;
+  try {
+    me = await api("/api/admin");
+    if (!me.auth && !me.outside) me = await api("/api/admin/login", { user: "admin", password: "admin" }).catch(() => me);
+    if (me.auth) s = await api("/api/admin/settings");
+  } catch (err) {
+    return openPage(`${crumbs()}<p class="err adm-gap">${esc(err.message)}</p>`, "Настройка");
+  }
+  if (location.hash !== hash) return;  // ушли, пока ждали ответа
+  if (!me.auth) return adminLogin();   // пароль уже свой (или задан при установке) — обычный вход, потом сюда же
+  const done = { password: !s.defaultPassword, sources: !!(s.server && s.sources.length), key: s.keys.length > 0 };
+  if (!SETUP_STEPS.some(([k]) => k === step)) step = SETUP_STEPS.find(([k]) => !done[k])?.[0] || "start";
+  const n = SETUP_STEPS.findIndex(([k]) => k === step);
+  const next = `#/setup/${SETUP_STEPS[n + 1]?.[0] || "start"}`;
+  openPage(`
+    ${crumbs()}
+    <div class="marquee"><div><h1>Настройка <em>Кинотеки</em></h1>
+      <div class="sub">Четыре шага — и каталог начнёт собираться. Потом всё это меняется в админке (шестерёнка вверху)</div></div></div>
+    <ol class="setup-steps">${SETUP_STEPS.map(([k, l], i) => `<li class="${k === step ? "cur" : done[k] ? "done" : ""}">
+      <a href="#/setup/${k}"><b>${k !== step && done[k] ? "✓" : i + 1}</b><span>${l}</span></a></li>`).join("")}</ol>
+    <div id="setup-body"></div>`, "Настройка");
+  const body = $("#setup-body");
+  const go = () => { location.hash = next; };
+  const skip = (label = "Пропустить") => `<a class="btn ghost" href="${next}">${label}</a>`;
+
+  if (step === "password") {
+    body.innerHTML = done.password
+      ? `<div class="box adm-form setup-box"><h3>Пароль админки</h3>
+          <ul class="adm-checks"><li class="ok">Свой пароль уже задан — сменить его можно в админке → «Вход»</li></ul>
+          <div class="row"><a class="btn" href="${next}">Дальше</a></div></div>`
+      : `<form class="box adm-form setup-box">
+          <h3>Пароль админки</h3>
+          <p>Сейчас в админку входят по <b>admin / admin</b> — так может любой в домашней сети. А в админке — пароль
+            сетевой папки и ключи, поэтому лучше задать свой.</p>
+          <label><span>Логин</span><input class="field" name="user" value="${esc(s.user)}" autocomplete="username" required></label>
+          <label><span>Новый пароль</span><input class="field" name="new" type="password" autocomplete="new-password" minlength="4" required></label>
+          <label><span>Ещё раз</span><input class="field" name="again" type="password" autocomplete="new-password" required></label>
+          <div class="row"><button class="btn">Сохранить и дальше</button>${skip("Оставить admin / admin")}<p class="err" hidden></p></div>
+        </form>`;
+    const form = $("form", body);
+    form?.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const f = form.elements;
+      admTry(form, async () => {
+        if (f.new.value !== f.again.value) throw new Error("Новый пароль и повтор не совпадают");
+        await api("/api/admin/password", { user: f.user.value.trim(), old: "admin", new: f.new.value });
+        toast("Пароль сохранён");
+        go();
+      });
+    });
+    form?.elements.new.focus();
+  }
+
+  if (step === "sources") {
+    body.innerHTML = `<form class="box adm-form setup-box">
+      <h3>Где лежат фильмы</h3>
+      <p>Кинотека читает видео с сетевых папок (SMB): NAS, общая папка Windows, диск у роутера. Файлы не копируются и не
+        меняются — только читаются.</p>
+      <label><span>Сервер</span><input class="field" name="server" value="${esc(s.server)}" placeholder="IP-адрес или имя, например 192.168.1.10" required spellcheck="false"></label>
+      <label><span>Пользователь</span><input class="field" name="username" value="${esc(s.username)}" autocomplete="off" required spellcheck="false"></label>
+      <label><span>Пароль</span><span class="pw"><input class="field" name="password" type="password" autocomplete="new-password"
+        placeholder="${s.hasPassword ? "сохранён — пустое поле его не меняет" : ""}"><button type="button" class="ib" data-eye title="Показать">${ICON.eye}</button></span></label>
+      <label><span>Сетевые папки</span><input class="field" name="shares" value="${esc(s.sources.map((x) => x.share).join(", "))}"
+        placeholder="Movie, Video" required spellcheck="false"></label>
+      <label><span>Папки сериалов <small class="adm-dim">необязательно</small></span><input class="field" name="series"
+        value="${esc(s.series_dirs.join(", "))}" placeholder="Сериалы" spellcheck="false"></label>
+      <p class="adm-hint">Сетевые папки — имена шар через запятую: для <code>\\\\NAS\\Movie</code> — <b>Movie</b>. Папки сериалов —
+        папки внутри шар, где каждая папка — сериал или его сезон; сериалы находятся и без них, по номерам серий в именах файлов.</p>
+      <div class="row"><button class="btn">Проверить и дальше</button><p class="err" hidden></p></div>
+      <div class="setup-out"></div>
+    </form>`;
+    const form = $("form", body), f = form.elements, out = $(".setup-out", form);
+    const list = (v) => [...new Set(v.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean))];
+    // Шара — и из полного пути: «\\NAS\Movie\Фильмы» → Movie (сервер из пути — в поле «Сервер», если оно пустое)
+    const share = (x) => {
+      const parts = x.split(/[\\/]+/).filter(Boolean);
+      if (parts.length > 1 && /^[\\/]{2}/.test(x)) {
+        if (!f.server.value.trim()) f.server.value = parts[0];
+        return parts[1];
+      }
+      return parts[0];
+    };
+    $("[data-eye]", form).addEventListener("click", () => (f.password.type = f.password.type === "password" ? "text" : "password"));
+    f.shares.addEventListener("change", () => list(f.shares.value).forEach(share));  // вставили путь — сервер из него
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const shares = [...new Set(list(f.shares.value).map(share))];  // до creds: сервер мог прийти из пути
+      const creds = { server: f.server.value.trim().replace(/^[\\/]+/, ""), username: f.username.value.trim(), password: f.password.value };
+      out.innerHTML = '<div class="loading-line">Подключаюсь…</div>';
+      admTry(form, async () => {
+        const r = await api("/api/admin/check", { ...creds, shares });
+        const unc = (share) => `\\\\${esc(creds.server)}\\${esc(share)}`;
+        out.innerHTML = r.error ? `<ul class="adm-checks"><li class="bad">${esc(creds.server)}: ${esc(r.error)}</li></ul>`
+          : `<ul class="adm-checks">${r.shares.map((x) => `<li class="${x.ok ? "ok" : "bad"}"><code>${unc(x.share)}</code> — ${x.ok
+            ? `доступна, в корне ${x.n} ${plural(x.n, "элемент", "элемента", "элементов")}` : esc(x.error)}</li>`).join("")}</ul>`;
+        if (r.error || r.shares.some((x) => !x.ok)) return;
+        await api("/api/admin/sources", { ...creds, sources: shares.map((share) => ({ share, enabled: true })),
+          exclude: s.exclude, series_dirs: list(f.series.value) });
+        toast("Сетевые папки сохранены");
+        go();
+      }).then((ok) => ok || (out.innerHTML = ""));
+    });
+    (done.sources ? f.password : f.server).focus();
+  }
+
+  if (step === "key") {
+    body.innerHTML = done.key
+      ? `<div class="box adm-form setup-box"><h3>Ключ Кинопоиска</h3>
+          <ul class="adm-checks"><li class="ok">Ключ есть: <code>${esc(s.keys[0].mask)}</code>${s.keys.length > 1 ? ` и ещё ${s.keys.length - 1}` : ""}</li></ul>
+          <div class="row"><a class="btn" href="${next}">Дальше</a></div></div>`
+      : `<form class="box adm-form setup-box">
+          <h3>Ключ Кинопоиска</h3>
+          <p>По ключу Kinopoisk API Unofficial подтягиваются постеры, описания, рейтинги и актёры. Ключ бесплатный:
+            зарегистрируйтесь на <a href="https://kinopoiskapiunofficial.tech" target="_blank" rel="noopener">kinopoiskapiunofficial.tech</a>
+            — он будет в профиле.</p>
+          <label><span>Ключ</span><input class="field" name="key" autocomplete="off" spellcheck="false" required></label>
+          <div class="row"><button class="btn">Проверить и дальше</button>${skip()}<p class="err" hidden></p></div>
+          <p class="adm-hint">Бесплатно — 500 запросов в сутки: большая коллекция догружается несколько дней, сама. Без ключа
+            каталог соберётся из имён файлов, без постеров и описаний; ключ можно добавить потом — админка → «Ключи API».</p>
+        </form>`;
+    const form = $("form", body);
+    form?.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      admTry(form, async () => {
+        await api("/api/admin/keys", { action: "add", key: form.elements.key.value.trim() });
+        toast("Ключ сохранён");
+        pollStatus();  // остаток лимита в шапке
+        go();
+      });
+    });
+    form?.elements.key.focus();
+  }
+
+  if (step === "start") {
+    const running = state.scan?.running || state.scan?.external;
+    const shares = s.sources.filter((x) => x.enabled).map((x) => `<code>\\\\${esc(s.server)}\\${esc(x.share)}</code>`).join(", ");
+    body.innerHTML = `<div class="box adm-form setup-box">
+      <h3>${running ? "Каталог собирается" : "Собрать каталог"}</h3>
+      <ul class="adm-checks">
+        <li class="${done.password ? "ok" : "warn"}">Пароль админки — ${done.password ? "свой" : "по умолчанию, admin / admin"}</li>
+        <li class="${done.sources ? "ok" : "bad"}">Сетевые папки — ${done.sources ? shares : 'не заданы: <a href="#/setup/sources">задать</a>'}</li>
+        <li class="${done.key ? "ok" : "warn"}">Ключ Кинопоиска — ${done.key ? "есть" : "нет: каталог будет без постеров и описаний"}</li>
+      </ul>
+      <p>Первое обновление обходит сетевые папки и ищет каждый фильм на Кинопоиске — от нескольких минут до часа на большую
+        коллекцию. Ход виден на странице обновления, каталог появится в конце.</p>
+      <div class="row">${running ? '<a class="btn" href="#/updates">Смотреть ход обновления</a>'
+        : `<button class="btn" data-start${done.sources ? "" : " disabled"}>Собрать каталог</button>`}</div>
+      <p class="adm-hint">Потом, в админке: учётки для входа вне дома — «Доступ снаружи», встроенный плеер — «Плеер»,
+        исключения из сканирования — «Сетевые папки».</p>
+    </div>`;
+    $("[data-start]", body)?.addEventListener("click", () => startScan());
+  }
+}
+
 // ---------------------------------------------------------------- маршруты и общие обработчики
 
 function route() {
@@ -3851,6 +4023,7 @@ function route() {
   if ((m = /^\/person\/(\d+)$/.exec(path))) return showPerson(+m[1]);
   if (path === "/updates") return showUpdates();
   if ((m = /^\/admin(?:\/(\w+))?$/.exec(path))) return showAdmin(m[1]);
+  if ((m = /^\/setup(?:\/(\w+))?$/.exec(path))) return showSetup(m[1]);
   location.hash = "#/";
 }
 
@@ -3980,6 +4153,8 @@ window.addEventListener("hashchange", route);
     catalogView.innerHTML = `<div class="empty"><b>Каталог не загружен</b>${esc(err.message)} — запустите обновление каталога</div>`;
     return;
   }
+  // Новая установка: с главной — в мастер настройки (из дома; снаружи настраивать некому — учёток ещё нет)
+  if (state.cat.empty && me.home && ["", "#", "#/"].includes(location.hash)) history.replaceState(null, "", "#/setup");
   route();
   pollStatus();
 })();

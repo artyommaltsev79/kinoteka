@@ -22,9 +22,17 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
+# Своя настройка публикации — только здесь, сама не публикуется (в ней настоящие домен и имена):
+# {"repo": "<владелец>/<имя>", "with": [что из ASK включать], "replace": [["было", "стало"], …]} — замены по порядку,
+# слово из букв, цифр и дефиса заменяется только целиком (имя компьютера не трогает части других слов).
+LOCAL_FILE = ROOT / ".claude/publish.local.json"
+LOCAL = json.loads(LOCAL_FILE.read_text(encoding="utf-8")) if LOCAL_FILE.exists() else {}
+TEXT_SUFFIXES = {".md", ".py", ".js", ".mjs", ".css", ".html", ".txt", ".json", ".yml", ".sh"}
+TEXT_NAMES = {"Dockerfile", ".dockerignore"}  # текст без расширения — замены из publish.local.json и в них
 
 # Что входит в публикацию по умолчанию — код и документация.
 INCLUDE = ["movie_db.py", "server.py", "probe.py", "web", "docs", "README.md", "LICENSE", "changelog",
+           "Dockerfile", "docker-compose.yml", ".dockerignore", "docker", ".github",
            ".claude/skills/dev-changelog", ".claude/skills/movie-db-dev"]
 # Решает пользователь (--with): полезно, но содержит его инфраструктуру или снимки его коллекции.
 ASK = {
@@ -42,6 +50,7 @@ NEVER = {
     "snapshots": "снимки перед изменениями", "check": "скриншоты пользователя",
     "NOTES.md": "личная история работы, адреса, имена", ".venv": "окружение Python",
     ".claude/settings.local.json": "локальные разрешения Claude",
+    ".claude/publish.local.json": "что на что заменять при публикации — в нём настоящие домен и имена",
     ".claude/skills/frontend-skill": "чужой skill (frontend-design): его лицензия — в LICENSE.txt, которого в проекте нет",
 }
 SKIP_PARTS = {"__pycache__", ".git", "node_modules"}
@@ -62,6 +71,8 @@ NOTES.md
 __pycache__/
 *.bak*
 .claude/settings.local.json
+.claude/publish.local.json
+kinoteka-data/
 """
 
 
@@ -214,6 +225,23 @@ def config_example():
     return json.dumps(cfg, ensure_ascii=False, indent=2) + "\n"
 
 
+def anonymize(dest):
+    """Замены из publish.local.json во всех текстовых файлах копии. Возвращает число изменённых файлов."""
+    rules = [(re.compile(rf"(?<![\w-]){re.escape(a)}(?![\w-])") if re.fullmatch(r"[\w-]+", a) else None, a, b)
+             for a, b in LOCAL["replace"]]
+    n = 0
+    for f in sorted(dest.rglob("*")):
+        if not f.is_file() or f.suffix not in TEXT_SUFFIXES and f.name not in TEXT_NAMES or ".git" in f.parts:
+            continue
+        t0 = t = f.read_text(encoding="utf-8")
+        for rx, a, b in rules:
+            t = rx.sub(b, t) if rx else t.replace(a, b)
+        if t != t0:
+            f.write_text(t, encoding="utf-8")
+            n += 1
+    return n
+
+
 def stage(dest, paths):
     dest = (ROOT / dest).resolve() if not Path(dest).is_absolute() else Path(dest)
     if dest == ROOT or ROOT in dest.parents and dest.parts[len(ROOT.parts)] != "tmp":
@@ -225,8 +253,10 @@ def stage(dest, paths):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(p, target)
     (dest / "config.example.json").write_text(config_example(), encoding="utf-8")
+    replaced = anonymize(dest) if LOCAL.get("replace") else 0
     (dest / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
-    print(f"Собрано в {dest}: файлов {len(paths)} + config.example.json + .gitignore")
+    print(f"Собрано в {dest}: файлов {len(paths)} + config.example.json + .gitignore"
+          + (f"; замены из {LOCAL_FILE.name} — в {replaced} файлах" if LOCAL.get("replace") else ""))
     return dest
 
 
@@ -245,6 +275,7 @@ def main():
         return 1 if report(hits, unread, base) or bad else 0
 
     extra = [args[i + 1] for i, a in enumerate(args) if a == "--with" and i + 1 < len(args)]
+    extra += [w for w in LOCAL.get("with", []) if w not in extra]
     include = INCLUDE + extra
     paths = files_of(ROOT, include)
     size = sum(p.stat().st_size for p in paths)

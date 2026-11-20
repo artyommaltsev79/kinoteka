@@ -19,6 +19,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -40,7 +41,7 @@ import movie_db as mdb
 
 ROOT = mdb.ROOT
 WEB_DIR = ROOT / "web"
-DATA_DIR = ROOT / "data"                     # то, что вводит пользователь, и фото персон — не кэш, не удалять
+DATA_DIR = mdb.VAR_DIR / "data"              # то, что вводит пользователь, и фото персон — не кэш, не удалять
 PHOTOS_DIR = DATA_DIR / "photos"
 MARKS_FILE = DATA_DIR / "marks.json"
 POSITIONS_FILE = DATA_DIR / "positions.json"  # где остановился просмотр во встроенном плеере: key фильма → позиция
@@ -49,13 +50,79 @@ USERS_DIR = DATA_DIR / "users"               # отдельная история
 COLLECTIONS_FILE = DATA_DIR / "collections.json"  # свои коллекции: id → {name, items: [key записи], created}
 PERSONS_FILE = mdb.PERSONS_FILE
 AUTO_FILE = mdb.CACHE_DIR / "auto.json"      # состояние автодогрузки: когда запускалась, сколько было израсходовано
-OVERRIDES_FILE = ROOT / "overrides.json"
-LOGS_DIR = ROOT / "logs"
+OVERRIDES_FILE = mdb.VAR_DIR / "overrides.json"
+LOGS_DIR = mdb.VAR_DIR / "logs"
 VIEWS_FILE = DATA_DIR / "views.jsonl"        # журнал просмотров: событие плеера (открыт / закрыт) — строка JSON
 MACHINES_FILE = DATA_DIR / "machines.json"   # имена компьютеров, заданные в админке: имя в сети или IP → своё имя
-CONFIG_FILE = ROOT / "config.json"           # меняется и из админки (источники, учётная запись, ключи API, вход)
+CONFIG_FILE = mdb.VAR_DIR / "config.json"    # меняется и из админки (источники, учётная запись, ключи API, вход)
+# Переменные окружения (Docker: docker-compose.yml). Сеть — при каждом запуске (в админке её нет): заданная переменная
+# заменяет поле config.json. Остальное — только начальные значения, при первом запуске: дальше — админка.
+ENV_NETS = {"HOME_NETS": "home_nets", "NOT_HOME": "not_home", "TRUSTED_PROXIES": "trusted_proxies"}
+FIRST_HOME_NETS = ["192.168.0.0/16", "10.0.0.0/8"]  # домашняя сеть без настройки — обычные частные сети
 
-CFG = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+
+def hash_password(pw, salt=None):
+    salt = salt or secrets.token_hex(8)
+    return f"pbkdf2_sha256${salt}${hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), 200_000).hex()}"
+
+
+def env_list(name):
+    return [x for x in re.split(r"[\s,;]+", os.environ.get(name, "")) if x]
+
+
+def local_offset():
+    """Часовой пояс для дат на сайте: UTC_OFFSET (часы), иначе — пояс системы (в Docker — из переменной TZ)."""
+    try:
+        off = float(os.environ["UTC_OFFSET"])
+    except (KeyError, ValueError):
+        off = datetime.now().astimezone().utcoffset().total_seconds() / 3600
+    return int(off) if off == int(off) else off
+
+
+def config_text(cfg):
+    """Тот же вид, что при ручной правке: параметр — строка, списки строк — в строку, источники — по одному в строке."""
+    def val(v):
+        if isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
+            return "[\n" + ",\n".join(f"    {json.dumps(x, ensure_ascii=False)}" for x in v) + "\n  ]"
+        return json.dumps(v, ensure_ascii=False)
+    return "{\n" + ",\n".join(f"  {json.dumps(k)}: {val(v)}" for k, v in cfg.items()) + "\n}\n"
+
+
+def first_config():
+    """config.json первого запуска: сетевые папки и ключ API — из переменных окружения или потом в админке; вход в
+    админку — admin / admin (или ADMIN_PASSWORD); дом — частные сети (HOME_NETS)."""
+    cfg = {"server": os.environ.get("SMB_SERVER", ""), "username": os.environ.get("SMB_USER", ""),
+           "password": os.environ.get("SMB_PASSWORD", ""), "api_keys": env_list("KINOPOISK_KEYS"),
+           "daily_limit": 500, "site_reserve": mdb.SITE_RESERVE, "utc_offset": local_offset(),
+           "web_port": int(os.environ.get("WEB_PORT") or 8080),
+           "home_nets": FIRST_HOME_NETS, "sources": [{"share": s} for s in env_list("SMB_SHARES")],
+           "exclude": [], "series_dirs": env_list("SERIES_DIRS")}
+    if pw := os.environ.get("ADMIN_PASSWORD"):
+        cfg["admin"] = {"user": "admin", "password": hash_password(pw)}
+    return cfg
+
+
+def load_config():
+    """config.json; нет — создаётся (первый запуск). Сеть и часовой пояс из окружения — поверх файла."""
+    if not CONFIG_FILE.exists():
+        CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG_FILE.write_text(config_text(first_config()), encoding="utf-8")
+        CONFIG_FILE.chmod(0o600)  # пароль шары и ключи API — открытым текстом
+        print(f"Первый запуск: создан {CONFIG_FILE} — настройки в админке (шестерёнка), вход admin / admin", flush=True)
+    cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    env = {key: env_list(name) for name, key in ENV_NETS.items() if name in os.environ}
+    if "UTC_OFFSET" in os.environ or "TZ" in os.environ:
+        env["utc_offset"] = local_offset()
+    if any(cfg.get(k) != v for k, v in env.items()):
+        cfg.update(env)
+        tmp = CONFIG_FILE.with_suffix(".tmp")
+        tmp.write_text(config_text(cfg), encoding="utf-8")
+        shutil.copymode(CONFIG_FILE, tmp)
+        tmp.replace(CONFIG_FILE)
+    return cfg
+
+
+CFG = load_config()
 PORT = CFG.get("web_port", 8080)
 KEYS = mdb.api_keys(CFG)
 KEY_LIMIT = CFG["daily_limit"]                     # на каждый ключ
@@ -111,6 +178,8 @@ def api_get(path):
     Ключи с исчерпанным лимитом не трогаем: Кинопоиск пропускает запросы и сверх лимита (20.10 было 501/500 на
     обоих ключах — сайт не проверял остаток), а за превышение бесплатный ключ могут заблокировать.
     None — 404; ApiError — лимит всех ключей или ошибка."""
+    if not KEYS:
+        raise ApiError(503, "Нет ключа API Кинопоиска — добавьте его в админке → «Ключи API»")
     q = quota(60)  # остаток — бесплатный запрос; свои запросы досчитываем сами (ниже)
     known = q and len(q["keys"]) == len(KEYS)
     used = [k["used"] for k in q["keys"]] if known else [0] * len(KEYS)
@@ -1304,17 +1373,20 @@ class ScanRunner:
 
     @staticmethod
     def external():
-        """movie_db.py, запущенный не с сайта (из консоли)."""
-        mine = os.getpid()
+        """movie_db.py этой установки, запущенный не с сайта (из консоли). Копия Кинотеки в другой папке — не он."""
+        mine, script = os.getpid(), ROOT / "movie_db.py"
         for d in Path("/proc").iterdir():
             if not d.name.isdigit() or int(d.name) == mine:
                 continue
             try:
                 cmd = (d / "cmdline").read_bytes().split(b"\0")
+                if b"--dry-run" in cmd:
+                    continue
+                for c in cmd:
+                    if c.endswith(b"movie_db.py") and ((d / "cwd").resolve() / os.fsdecode(c)).resolve() == script:
+                        return True
             except OSError:
                 continue
-            if any(c.endswith(b"movie_db.py") for c in cmd) and b"--dry-run" not in cmd:
-                return True
         return False
 
     def start(self, report=False, auto=False):
@@ -1672,11 +1744,6 @@ DEFAULT_ADMIN = ("admin", "admin")   # пока пароль не сменён �
 admin_lock = threading.Lock()
 
 
-def hash_password(pw, salt=None):
-    salt = salt or secrets.token_hex(8)
-    return f"pbkdf2_sha256${salt}${hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), 200_000).hex()}"
-
-
 def same(a, b):
     return hmac.compare_digest(str(a).encode(), str(b).encode())
 
@@ -1721,7 +1788,12 @@ def admin_token_ok(token):
 # подменит адрес клиента при пробросе порта (или петлёй NAT), такой запрос — как снаружи, а не как из дома.
 # Админка снаружи — по флагу учётки admin, без пароля админки (решение пользователя 17.11); дома — как раньше.
 # Домашние сети и «не дом» (роутер) — config.json → home_nets, not_home (тот же список — в правилах Caddy); меняются
-# руками, с перезапуском. Нет home_nets — домом считается только сам сервер: без настройки сайт закрыт, а не открыт.
+# руками (или переменными HOME_NETS, NOT_HOME), с перезапуском. Нет home_nets — домом считается только сам сервер.
+# Адрес зрителя за обратным прокси — из X-Forwarded-For, но только от своих прокси: сам сервер (Caddy здесь) и
+# trusted_proxies (прокси в соседнем контейнере или на другом компьютере). Заголовки прокси от чужого адреса — запрос
+# «не из дома», даже если сам прокси в домашней сети: иначе прокси, выставленный в интернет, открыл бы сайт всем.
+# Нет not_home в config.json — «не дом» шлюз по умолчанию: без Docker это роутер, в Docker — шлюз сети контейнера. Через
+# шлюз приходят запросы с подменённым адресом (проброс порта с подменой, Docker без root, Docker Desktop, localhost хоста).
 def config_addresses(key, parse):
     out = []
     for n in CFG.get(key) or []:
@@ -1732,9 +1804,25 @@ def config_addresses(key, parse):
     return tuple(out)
 
 
-HOME_NETS = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128")) + \
-    config_addresses("home_nets", lambda n: ipaddress.ip_network(n, strict=False))
-NOT_HOME = config_addresses("not_home", ipaddress.ip_address)
+LOOPBACK = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128"))
+HOME_NETS = LOOPBACK + config_addresses("home_nets", lambda n: ipaddress.ip_network(n, strict=False))
+def default_gateways():
+    """Шлюз по умолчанию (IPv4) из /proc/net/route."""
+    out = []
+    try:
+        for line in Path("/proc/net/route").read_text().splitlines()[1:]:
+            f = line.split()
+            if len(f) > 2 and f[1] == "00000000" and f[2] != "00000000":
+                out.append(ipaddress.ip_address(socket.inet_ntoa(struct.pack("=I", int(f[2], 16)))))
+    except (OSError, ValueError):
+        pass
+    return tuple(dict.fromkeys(out))
+
+
+GATEWAYS = default_gateways()
+NOT_HOME = config_addresses("not_home", ipaddress.ip_address) if "not_home" in CFG else GATEWAYS
+TRUSTED_PROXIES = LOOPBACK + config_addresses("trusted_proxies", lambda n: ipaddress.ip_network(n, strict=False))
+PROXY_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded")
 USER_COOKIE = "kino_user"
 USER_TTL = 90 * 86400   # вход снаружи помнится 90 дней и продлевается при заходах (не чаще раза в сутки)
 PROXY_TTL = 86400       # токен прокси ПК снаружи: его ffmpeg читает /stream по ссылкам с ним (proxy_cmd)
@@ -1753,15 +1841,23 @@ _fails = {}  # ("ip", адрес) / ("user", имя) → времена неве
 _fails_lock = threading.Lock()
 
 
-def is_home(ip):
-    """Адрес из домашней сети (или сам сервер), кроме роутера."""
+def parse_ip(ip):
     try:
         a = ipaddress.ip_address(ip)
     except ValueError:
-        return False
-    if a.version == 6 and a.ipv4_mapped:
-        a = a.ipv4_mapped
-    return a not in NOT_HOME and any(a in n for n in HOME_NETS)
+        return None
+    return a.ipv4_mapped if a.version == 6 and a.ipv4_mapped else a
+
+
+def in_nets(ip, nets):
+    a = parse_ip(ip)
+    return a is not None and any(a in n for n in nets)
+
+
+def is_home(ip):
+    """Адрес из домашней сети (или сам сервер), кроме роутера."""
+    a = parse_ip(ip)
+    return a is not None and a not in NOT_HOME and any(a in n for n in HOME_NETS)
 
 
 def users():
@@ -1857,13 +1953,8 @@ def allowed(path, qs, user):
 
 
 def save_config(cfg):
-    """Тот же вид, что при ручной правке: параметр — строка, списки строк — в строку, источники — по одному в строке."""
-    def val(v):
-        if isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
-            return "[\n" + ",\n".join(f"    {json.dumps(x, ensure_ascii=False)}" for x in v) + "\n  ]"
-        return json.dumps(v, ensure_ascii=False)
     tmp = CONFIG_FILE.with_suffix(".tmp")
-    tmp.write_text("{\n" + ",\n".join(f"  {json.dumps(k)}: {val(v)}" for k, v in cfg.items()) + "\n}\n", encoding="utf-8")
+    tmp.write_text(config_text(cfg), encoding="utf-8")
     shutil.copymode(CONFIG_FILE, tmp)
     tmp.replace(CONFIG_FILE)
 
@@ -1967,6 +2058,8 @@ def smb_error(e):
                           (r"ACCOUNT_DISABLED|0xc0000072", "учётная запись отключена")):
         if re.search(pattern, s):
             return text
+    if re.search(r"name resolution|Name or service not known|nodename nor servname|getaddrinfo", s, re.I):
+        return "имя сервера не найдено — укажите IP-адрес или полное имя (в Docker короткие имена сети часто не находятся)"
     if isinstance(e, (OSError, ValueError)) and re.search(r"connect|resolve|timed out|refused|unreachable", s, re.I):
         return "сервер не отвечает"
     return s[:160]
@@ -2257,11 +2350,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_body(path.read_bytes(), ctype, 200, headers, compress=path.suffix in COMPRESSIBLE)
 
     def client_ip(self):
-        """Адрес зрителя: через Caddy — из X-Forwarded-For (последний адрес дописал сам Caddy), напрямую — соединения."""
+        """Адрес зрителя: через свой прокси (Caddy, trusted_proxies) — из X-Forwarded-For (последний адрес дописал сам
+        прокси), иначе — адрес соединения."""
         ip = self.client_address[0]
-        if ip in ("127.0.0.1", "::1") and (fwd := self.headers.get("X-Forwarded-For")):
+        if (fwd := self.headers.get("X-Forwarded-For")) and in_nets(ip, TRUSTED_PROXIES):
             ip = fwd.split(",")[-1].strip()
         return ip.removeprefix("::ffff:")
+
+    def foreign_proxy(self):
+        """Запрос пришёл через прокси, которого нет в trusted_proxies: настоящий адрес зрителя неизвестен."""
+        return any(self.headers.get(h) for h in PROXY_HEADERS) and not in_nets(self.client_address[0], TRUSTED_PROXIES)
 
     def cookie(self, name):
         c = http.cookies.SimpleCookie()
@@ -2288,7 +2386,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def gate(self, path, qs):
         """Начало каждого запроса: дом или нет, кто вошёл; снаружи без входа — на страницу входа (True — пускать)."""
-        self.home = is_home(self.client_ip())
+        self.home = is_home(self.client_ip()) and not self.foreign_proxy()
         self.who = None if self.home else token_user(self.cookie(USER_COOKIE))
         self.own = own_user(self.who)  # отдельная история просмотра учётки (флаг own_history); дома — всегда общая
         if self.home or allowed(path, qs, self.who):
@@ -2325,7 +2423,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.home:
             return self.send_json({"home": True})
         if not self.who:
-            return self.send_json({"home": False, "user": None})
+            # Новая установка (учёток нет): страница входа объяснит, почему адрес не домашний
+            ip = self.client_ip()
+            setup = {} if users() else {"setup": {"ip": ip, "proxy": self.foreign_proxy(), "gateway": parse_ip(ip) in GATEWAYS}}
+            return self.send_json({"home": False, "user": None, **setup})
         token, headers = self.cookie(USER_COOKIE), {}
         if token_exp(token) - time.time() < USER_TTL - 86400:
             headers = self.user_cookie(user_token(self.who))
@@ -2378,6 +2479,8 @@ class Handler(BaseHTTPRequestHandler):
             if m := re.fullmatch(r"/photos/(\d+)\.jpg", path):
                 return self.photo(m[1])
             if path == "/api/catalog":
+                if not mdb.CATALOG_FILE.exists():  # новая установка: каталог ещё не собирали — сайт покажет, с чего начать
+                    return self.send_json({"films": [], "series": [], "sources": [], "persons": {}, "empty": True})
                 return self.send_file(mdb.CATALOG_FILE)
             if path == "/api/history":
                 return self.send_json(mdb.load_json(mdb.HISTORY_FILE, []))
@@ -2905,6 +3008,8 @@ class Server(ThreadingHTTPServer):
 
 
 def main():
+    # В контейнере сайт — процесс 1: без своего обработчика SIGTERM он не останавливается (docker stop ждёт 10 с и убивает)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     httpd = Server(("0.0.0.0", PORT), Handler)
     threading.Thread(target=autofill.loop, daemon=True).start()
     warm_gzip()

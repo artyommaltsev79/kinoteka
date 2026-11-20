@@ -1054,3 +1054,19 @@ body.outside a[href^="/play/"], body.outside a[href^="kinoteka:"] { display: non
 @media (max-width: 440px) {
   .top-actions .quota { display: none; }  /* с шестерёнкой не помещается; остаток лимита — на странице «Обновить» */
 }
+
+/* Мастер первой настройки (app.js showSetup): шаги и формы */
+.setup-steps { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 26px 0 0; padding: 0; list-style: none; }
+.setup-steps a { display: flex; align-items: center; gap: 10px; color: var(--muted); font: 700 13px/1 var(--cond);
+  letter-spacing: .12em; text-transform: uppercase; }
+.setup-steps b { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line);
+  border-radius: 50%; font: 600 14px/1 var(--sans); letter-spacing: 0; }
+.setup-steps .done a { color: var(--text); }
+.setup-steps .done b { border-color: var(--ok); color: var(--ok); }
+.setup-steps .cur a { color: var(--amber); }
+.setup-steps .cur b { border-color: var(--amber); background: var(--amber); color: var(--bg); }
+.setup-box > p { color: var(--muted); font-size: 15px; line-height: 1.55; max-width: 70ch; }
+.setup-box > p b { color: var(--text); font-weight: 600; }
+.setup-box code { font-size: 13px; }
+.setup-box .adm-checks li { padding: 5px 0; }
+.adm-checks li.warn::before { content: "!  "; color: var(--amber); font-weight: 700; }

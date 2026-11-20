@@ -87,6 +87,11 @@ button[disabled] { opacity: .5; pointer-events: none; }
 .err { margin: 14px 0 0; text-align: center; color: var(--velvet); font-size: 14px; }
 .err[hidden] { display: none; }
 .hint { margin: 0; color: var(--dim); font-size: 13px; text-align: center; max-width: 34ch; }
+.setup { max-width: 46ch; margin: 0; padding: 14px 18px; border: 1px solid var(--line); border-radius: 8px;
+  color: var(--muted); font-size: 14px; line-height: 1.5; }
+.setup[hidden] { display: none; }
+.setup b { color: var(--text); }
+.setup code { font-size: 13px; color: var(--amber); }
 </style>
 </head>
 <body>
@@ -102,6 +107,7 @@ button[disabled] { opacity: .5; pointer-events: none; }
     <p class="err" role="alert" hidden></p>
   </form>
   <p class="hint">Вход запоминается на 90 дней. Учётные записи заводятся в админке Кинотеки.</p>
+  <p class="setup" id="setup" hidden></p>
 </main>
 <script>
 // Куда вернуться после входа: ?next= (сервер добавляет, отправляя сюда) и #… страницы сайта (браузер переносит его
@@ -112,8 +118,26 @@ const next = (() => {
 })();
 const go = () => location.replace(next + location.hash);
 fetch("/api/me", { cache: "no-store" }).then((r) => (r.ok ? r.json() : {})).then((me) => {
-  if (me.home || me.user) go();  // дома вход не нужен; уже вошли — дальше
+  if (me.home || me.user) return go();  // дома вход не нужен; уже вошли — дальше
+  if (me.setup) setupHint(me.setup);
 }, () => {});
+
+/** Новая установка: учёток ещё нет, а адрес не домашний — почему и что поправить. */
+function setupHint({ ip, proxy, gateway }) {
+  const el = document.getElementById("setup"), e = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  el.innerHTML = `<b>Учётных записей пока нет</b> — первая настройка Кинотеки открывается из домашней сети, без входа. `
+    + (proxy
+      ? `Запрос пришёл через обратный прокси <code>${e(ip)}</code>, которому сайт не доверяет: добавьте его адрес в
+         <code>TRUSTED_PROXIES</code> (Docker) или <code>trusted_proxies</code> в config.json и перезапустите Кинотеку.`
+      : gateway
+      ? `Сайт видит ваш адрес как <code>${e(ip)}</code> — это шлюз (роутер или сеть Docker): настоящий адрес подменён.
+         Откройте сайт по адресу сервера в локальной сети, а не <code>localhost</code>. Если так со всех устройств —
+         запустите контейнер с правами root или в сети хоста (<code>network_mode: host</code>).`
+      : `Сайт видит ваш адрес как <code>${e(ip)}</code> — его нет в домашних сетях. Откройте сайт по адресу сервера в
+         локальной сети или добавьте свою сеть в <code>HOME_NETS</code> (Docker) или <code>home_nets</code> в config.json и
+         перезапустите Кинотеку.`);
+  el.hidden = false;
+}
 
 const form = document.getElementById("login"), f = form.elements, err = form.querySelector(".err");
 const btn = form.querySelector("button");

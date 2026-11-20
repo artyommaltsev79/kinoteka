@@ -7,6 +7,7 @@
 """
 
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from pathlib import Path
 import smbclient
 
 ROOT = Path(__file__).resolve().parent
+VAR_DIR = Path(os.environ.get("KINOTEKA_DATA") or ROOT)  # где config.json — как в movie_db.py
 
 
 def mkv_info(data):
@@ -82,7 +84,7 @@ def probe(unc):
 
 
 def main():
-    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    cfg = json.loads((VAR_DIR / "config.json").read_text(encoding="utf-8"))
     smbclient.register_session(cfg["server"], username=cfg["username"], password=cfg["password"])
     for key in sys.argv[1:]:
         unc = f"\\\\{cfg['server']}\\" + key.replace("/", "\\")

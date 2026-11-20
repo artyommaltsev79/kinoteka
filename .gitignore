@@ -12,3 +12,5 @@ NOTES.md
 __pycache__/
 *.bak*
 .claude/settings.local.json
+.claude/publish.local.json
+kinoteka-data/

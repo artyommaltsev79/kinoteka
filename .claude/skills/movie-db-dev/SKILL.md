@@ -136,3 +136,5 @@ README — описание проекта для человека со стор
 4. `scripts/publish_check.py --stage tmp/publish/movie_db [--with …]` → правка копии →
    `scripts/publish_check.py --scan tmp/publish/movie_db` — до нуля секретов и согласованного остатка.
 5. `scripts/check.py` в копии не запускается (там нет `config.json`) — проверить синтаксис в проекте до сборки.
+6. Уже опубликовано — обновление по `references/publish.md` → «Обновить опубликованный репозиторий»: замены и
+   состав берутся из `.claude/publish.local.json`, копия собирается одной командой.

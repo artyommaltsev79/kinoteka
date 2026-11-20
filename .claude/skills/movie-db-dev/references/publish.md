@@ -46,6 +46,26 @@
    Публикация необратима (копии, кэш поисковиков): если секрет всё же ушёл — сразу сказать пользователю,
    что ключ API, пароль шары и пароли учёток надо сменить.
 
+## Обновить опубликованный репозиторий
+
+Своя настройка публикации — `.claude/publish.local.json` (сама не публикуется): `repo` — куда, `with` — что из
+«решает пользователь» включать всегда, `replace` — пары «было → стало» для обезличивания, по порядку (длинное —
+раньше короткого: поддомен раньше домена). `--stage` применяет их сам, поэтому копия каждый раз одинаковая.
+
+1. `scripts/publish_check.py --stage tmp/publish/next` → `scripts/publish_check.py --scan tmp/publish/next` — ноль
+   секретов, остаток «Проверить» — только примеры.
+2. PDF changelog — из обезличенного текста: `(cd tmp/publish/next && /opt/projects/movie_db/.venv/bin/python -B
+   .claude/skills/dev-changelog/build.py)`.
+3. Рабочая копия репозитория — `tmp/publish/<имя репозитория>` (нет — `git clone https://github.com/<repo>.git` туда):
+   `rsync -a --delete --exclude .git tmp/publish/next/ tmp/publish/<имя>/`, затем `git -C … status` и `diff --stat` —
+   показать пользователю, что меняется.
+4. Коммит и `git push` — после его «да»; `tmp/publish/next` — удалить.
+
+5. Релиз — когда пользователь просит (или после заметного обновления — предложить): `gh release create vX.Y.Z --repo <repo> --target main --title "Кинотека X.Y" --notes-file <scratchpad>/notes.md`. Версии: новые возможности — `X.Y+1.0`, только исправления — `X.Y.Z+1`. Описание — по-русски, для зрителя: что нового с прошлого релиза (записи changelog после его даты), ссылки — полные, на тег (`…/blob/vX.Y.Z/README.md`: относительные в релизе не работают); проверить его на личное, как копию. Первый релиз — `v1.0.0` (19.11.2026). С `v1.1.0` релиз запускает сборку образа Docker (`.github/workflows/docker.yml` → `ghcr.io/<repo>`): дождаться `gh run watch --repo <repo> $(gh run list --repo <repo> -w docker -L 1 --json databaseId -q '.[0].databaseId')` (arm64 через QEMU — минут 15–25) и проверить, что образ открыт всем: `curl -s https://ghcr.io/token?scope=repository:<repo>:pull` отдаёт токен без входа; закрыт — пользователь открывает: Packages → kinoteka → Package settings → Change visibility → Public. Для файлов в `.github/workflows/` токену `gh` нужно право `workflow` (выдано 20.11).
+
+Новое в проекте, чего нет в списках скрипта (печатает «Не учтено в списках»), — спросить пользователя и дописать
+в `INCLUDE` / `ASK` / `NEVER`; новое личное (домен, имя компьютера) — в `replace`.
+
 ## Что скрипт может пропустить
 
 - Секреты, которых нет в `config.json` (например, пароль, вписанный прямо в текст документа) — просмотреть

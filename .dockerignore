@@ -1,0 +1,9 @@
+# В образ — только код (Dockerfile копирует его поимённо); данные и настройки этой установки — никогда
+*
+!server.py
+!movie_db.py
+!probe.py
+!LICENSE
+!web/
+!docker/
+**/__pycache__

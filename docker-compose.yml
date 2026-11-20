@@ -1,0 +1,32 @@
+# Кинотека в Docker. Запуск: docker compose up -d — и откройте http://<адрес сервера>:8080: мастер настройки спросит
+# пароль админки, сетевые папки и ключ Кинопоиска. Настройки, каталог и отметки — в ./kinoteka-data рядом с этим файлом.
+# Обновить: docker compose pull && docker compose up -d. Собрать образ самому (из папки с кодом): раскомментировать
+# build и запускать docker compose up -d --build.
+services:
+  kinoteka:
+    image: ghcr.io/artyommaltsev79/kinoteka:latest   # или версия, например :1.1
+    # build: .
+    container_name: kinoteka
+    restart: unless-stopped
+    init: true                               # аккуратная остановка и уборка дочерних процессов (ffmpeg)
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./kinoteka-data:/data
+    environment:
+      # Применяются при каждом запуске:
+      TZ: Europe/Moscow                      # часовой пояс дат на сайте
+      HOME_NETS: 192.168.0.0/16,10.0.0.0/8   # домашняя сеть: оттуда сайт открывается без входа
+      # NOT_HOME: 192.168.1.1                # роутер — «не дом», если сайт открыт в интернет пробросом порта
+      # TRUSTED_PROXIES: 172.16.0.0/12       # обратный прокси перед сайтом (nginx, Caddy, Traefik) — его адрес или сеть
+
+      # Начальные значения — только при первом запуске, потом — мастер настройки и админка:
+      # ADMIN_PASSWORD: придумайте           # пароль админки (логин admin); без него — admin / admin
+      # SMB_SERVER: nas                      # сервер с сетевыми папками (имя или IP)
+      # SMB_USER: user
+      # SMB_PASSWORD: password
+      # SMB_SHARES: Movie,Video              # сетевые папки (шары) через запятую
+      # KINOPOISK_KEYS: ключ                 # ключ Kinopoisk API Unofficial (несколько — через запятую)
+
+      # PUID: 1000                           # владелец файлов в ./kinoteka-data
+      # PGID: 1000

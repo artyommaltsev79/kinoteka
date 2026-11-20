@@ -31,6 +31,7 @@ Caddy: https; из дома — без входа, снаружи — forward_au
 | `web/kinoteka-proxy.py`, `kinoteka-proxy-setup.txt` | прокси ПК для Windows (stdlib, трей) и его установка через PowerShell; оба отдаются без входа | `docs/site.md` → «Прокси ПК» |
 | `web/kinoteka-setup.txt` | настройка Windows для кнопки «Открыть» (ссылка `kinoteka:`) | — |
 | `probe.py` | длительность и язык дорожек файла (MKV/AVI/Blu-ray) | — |
+| `Dockerfile`, `docker-compose.yml`, `docker/entrypoint.sh`, `.dockerignore` | Docker для чужих установок: образ (код в `/app`, данные — том `/data` через `KINOTEKA_DATA`), переменные окружения; здесь сайт без Docker | `docs/site.md` → «Запуск и адрес» |
 | `overrides.json` | ручные исправления сопоставления — формат в `CLAUDE.md` | `CLAUDE.md` |
 | `.claude/skills/dev-changelog/` | changelog: правила записи и сборка PDF | его `SKILL.md` |
 | `presentation/` | презентация для людей (PPTX/PDF, скриншоты, генератор `build/`) | — |
@@ -39,7 +40,7 @@ Caddy: https; из дома — без входа, снаружи — forward_au
 
 | Раздел | Главное |
 |---|---|
-| начало | константы путей (`ROOT`, `DATA_DIR`, `MARKS_FILE`, `POSITIONS_FILE`, `USERS_DIR`, `CONFIG_FILE`), `CFG`, `PORT`, `KEYS` |
+| начало | константы путей (`ROOT` — код, `mdb.VAR_DIR` — данные и `config.json`; `DATA_DIR`, `MARKS_FILE`, `POSITIONS_FILE`, `USERS_DIR`, `CONFIG_FILE`), `load_config` (первый запуск — `first_config`; переменные окружения `ENV_NETS`, `UTC_OFFSET`/`TZ`), `config_text`, `CFG`, `PORT`, `KEYS` |
 | Кинопоиск | `api_get`, `quota`, `person` (биография), Wikidata (`wd_*`), `kp_film` |
 | данные сайта | `catalog_files` / `catalog_entry` (кэш каталога; при перечитывании берут `data_lock`), отметки и позиции: `history_files`, `own_user` (своя история учётки), `load_positions`, `positions_out`, `rebind_positions`, `move_aliases`, `unmark_new_episodes` |
 | плеер | Blu-ray (`parse_mpls`, `disc_titles`), `probe`, ключевые кадры MKV/Blu-ray (`mkv_keyframes`, `disc_keyframes`), `transcode_cmd`, `warm` |
@@ -48,7 +49,7 @@ Caddy: https; из дома — без входа, снаружи — forward_au
 | SMB | чтение файлов с шары |
 | журнал просмотров | `log_view`, `apply_mark` (логика отметок), `shared_mark`, компьютеры (`machines.json`) |
 | админка | `hash_password`, `admin_check`, cookie `kino_admin` |
-| доступ снаружи | `HOME_NETS`, `NOT_HOME`, `is_home`, учётки (`users`, `user_sig`, `user_token`, `token_user`), `OPEN_PATHS`, `allowed` (то же решение — и для Caddy через `/api/auth/check`) |
+| доступ снаружи | `HOME_NETS`, `NOT_HOME`, `TRUSTED_PROXIES`, `is_home`, `Handler.client_ip` / `foreign_proxy`, учётки (`users`, `user_sig`, `user_token`, `token_user`), `OPEN_PATHS`, `allowed` (то же решение — и для Caddy через `/api/auth/check`) |
 | HTTP | `Handler`: `gate` (кто пришёл, пускать ли), `do_GET` / `do_POST` — маршруты, `api_*` — обработчики POST, `send_json` / `send_body` |
 
 Блокировки: `data_lock` (отметки, позиции, коллекции) — обычный `Lock`, вложенно не брать; `views_lock`,
@@ -65,7 +66,8 @@ Caddy: https; из дома — без входа, снаружи — forward_au
 | карточка персоны | `showPerson` |
 | обновление каталога и журнал | страница `#/updates` |
 | админка | `#/admin/…`: журнал просмотров, сетевые папки, ключи API, плеер, вход, доступ снаружи (учётки и флаги) |
-| маршруты | `route()` — разбор `location.hash`, общие обработчики клавиш и нажатий; запуск: `/api/me` (дома или снаружи, какая учётка) → `applyOutside` |
+| мастер первой настройки | `showSetup` — `#/setup/<шаг>`: пароль, сетевые папки, ключ, первое обновление; только админские запросы |
+| маршруты | `route()` — разбор `location.hash`, общие обработчики клавиш и нажатий; запуск: `/api/me` (дома или снаружи, какая учётка) → `applyOutside`; каталога нет (`empty`) — в мастер |
 
 `app.js` — ES-модуль (`import … from "./search.js"`), отдаётся как `/static/app.js`.
 

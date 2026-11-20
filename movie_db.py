@@ -5,6 +5,7 @@ import argparse
 import difflib
 from collections import Counter
 import json
+import os
 import re
 import statistics
 import time
@@ -20,8 +21,11 @@ from pathlib import Path
 import smbclient
 
 ROOT = Path(__file__).resolve().parent
-CACHE_DIR = ROOT / "cache"
-REPORTS_DIR = ROOT / "reports"
+# Настройки и данные — config.json, overrides.json, cache/, data/, reports/, logs/: рядом с кодом, а если задана
+# переменная KINOTEKA_DATA — в этой папке (в Docker — том /data, код — отдельно, в образе)
+VAR_DIR = Path(os.environ.get("KINOTEKA_DATA") or ROOT).resolve()
+CACHE_DIR = VAR_DIR / "cache"
+REPORTS_DIR = VAR_DIR / "reports"
 POSTERS_DIR = REPORTS_DIR / "posters"
 STATE_FILE = CACHE_DIR / "last_report.json"  # файлы прошлого отчёта — для раздела «Изменения»
 CATALOG_FILE = CACHE_DIR / "catalog.json"    # данные для сайта (server.py)
@@ -637,7 +641,7 @@ def compact_crew(d):
 
 def api_keys(cfg):
     """Ключи API (api_keys в config.json; старый вариант — один api_key). Лимит daily_limit — на каждый ключ."""
-    return cfg.get("api_keys") or [cfg["api_key"]]
+    return cfg.get("api_keys") or ([cfg["api_key"]] if cfg.get("api_key") else [])
 
 
 class Kinopoisk:
@@ -1423,8 +1427,8 @@ def main():
     ap.add_argument("--auto", action="store_true", help="запуск автодогрузкой сайта (пометка в журнале)")
     args = ap.parse_args()
 
-    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-    overrides = load_json(ROOT / "overrides.json", {})
+    cfg = json.loads((VAR_DIR / "config.json").read_text(encoding="utf-8"))
+    overrides = load_json(VAR_DIR / "overrides.json", {})
     film_dirs = {k for k, v in overrides.items() if v == "film"}
     sections = []  # [(share, items)] — порядок источников из config.json = порядок таблиц в отчёте
     shows, loose = [], []  # сериалы: [Show], [(путь, почему не разобран)]
@@ -1447,7 +1451,11 @@ def main():
     items = [it for _, section in sections for it in section]
 
     kp = Kinopoisk(cfg)
-    print(f"Лимит API: израсходовано сегодня {kp.used_today} из {kp.limit}")
+    if kp.keys:
+        print(f"Лимит API: израсходовано сегодня {kp.used_today} из {kp.limit}")
+    else:
+        print("Ключа API Кинопоиска нет — каталог только из файлов, без постеров и описаний "
+              "(ключ — админка → «Ключи API», затем обновить каталог ещё раз)")
     prev = load_prev_state(cfg, kp.films, overrides)  # прошлый отчёт; до перезаписи matches.json
     prev_run = load_json(LAST_RUN_FILE, None) or prev  # прошлый прогон (до появления last_run.json — прошлый отчёт)
     # Фильмы и сериалы, сопоставленные прошлым прогоном; остальные — новые, запросы по ним первыми.
@@ -1613,7 +1621,8 @@ def main():
     for it in unmatched:
         print(f"  ? {it.key}  → {it.parsed}")
     if pending:
-        print(f"Лимит исчерпан, не обработано: {len(pending)} — запустите повторно завтра")
+        print(f"Лимит исчерпан, не обработано: {len(pending)} — запустите повторно завтра" if kp.keys
+              else f"Без ключа API не сопоставлено с Кинопоиском: {len(pending)}")
     if no_details:
         print(f"Без описания: {len(no_details)} фильмов — дозапросятся при следующих запусках")
     if no_crew or no_ext:
@@ -1639,17 +1648,17 @@ def main():
             print(f"  ! {k}")
     found = [sh for sh in shows if show_ids.get(sh.key)]
     print(f"Сериалы: папок с сериями {len(shows)}, найдено на Кинопоиске {len(found)}, не найдено {len(unmatched_shows)}"
-          + (f", ждут лимита {len(pending_shows)}" if pending_shows else "")
+          + (f", ждут {'лимита' if kp.keys else 'ключа API'} {len(pending_shows)}" if pending_shows else "")
           + (f"; списков серий не запрошено: {len(no_seasons)}" if no_seasons else ""))
     for sh in found:
         f = kp.films.get(str(show_ids[sh.key]), {})
         print(f"  ✓ {sh.key}  → {f.get('nameRu') or f.get('nameOriginal')} ({f.get('year')}, {f.get('type')}) id {show_ids[sh.key]}")
     for sh in unmatched_shows:
         print(f"  ? {sh.key}  → {' | '.join(' / '.join(x for x in (t.orig, t.ru) if x) for t in sh.titles)}")
-    print(f"Каталог для сайта: {CATALOG_FILE.relative_to(ROOT)} (фильмов: {len(catalog['films'])}, сериалов: {len(catalog['series'])},"
+    print(f"Каталог для сайта: {CATALOG_FILE.relative_to(VAR_DIR)} (фильмов: {len(catalog['films'])}, сериалов: {len(catalog['series'])},"
           f" персон: {len(catalog['persons'])}; " + ", ".join(f"{s} {n}" for s, n in counts) + ")")
     if path:
-        print(f"Отчёт: {path.relative_to(ROOT)}")
+        print(f"Отчёт: {path.relative_to(VAR_DIR)}")
 
 
 if __name__ == "__main__":
