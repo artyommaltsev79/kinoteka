@@ -57,7 +57,7 @@ const state = {
   colls: {}, collSets: new Map(),  // свои коллекции (data/collections.json): id → {name, items}; id → Set(key)
   picking: false, picked: new Set(),  // режим выбора в каталоге: выбранные записи (key)
   // kind — раздел: "" — фильмы, "series" — сериалы (поиск и выбранная коллекция — по обоим)
-  filter: { kind: "", q: "", src: "", genre: "", decade: "", rating: "", mark: "", coll: "", sort: "" },
+  filter: { kind: "", q: "", src: "", genre: "", country: "", decade: "", rating: "", mark: "", coll: "", sort: "" },
   view: store("view") || "grid",
   shown: [], catalogHash: "#/", catalogScroll: 0, built: false,
   scan: null, quota: null, scanTotal: 0,
@@ -728,6 +728,13 @@ document.addEventListener("click", (ev) => {
 const kindPool = () => (state.filter.kind === "series" ? state.series : state.films);
 const pool = (words) => (state.colls[state.filter.coll] ? collEntries(state.filter.coll) : words ? [...state.films, ...state.series] : kindPool());
 
+// Фильтр «Страна» (решение пользователя 26.12): первым — «Отечественные»: СССР или Россия в странах и нет
+// иностранного названия. По одной стране нельзя: у «Миссии невыполнимой 4», «РЭД 2», «Хитмэна» Россия — среди стран
+// производства, а у «Брата 2» первой стоят США.
+const OURS = "ours";
+const isOurs = (e) => !e.orig && (e.countries || []).some((c) => c === "СССР" || c === "Россия");
+const inCountry = (e, c) => (c === OURS ? isOurs(e) : (e.countries || []).includes(c));
+
 function markKind(kind) {
   $$(".kinds a").forEach((a) => a.classList.toggle("active", a.dataset.kind === kind));
 }
@@ -735,12 +742,17 @@ function markKind(kind) {
 function buildCatalog() {
   const series = state.filter.kind === "series", films = kindPool();
   const genres = new Map();
+  const countries = new Map();
   const decades = new Map();
   for (const e of films) {
     for (const g of e.genres) genres.set(g, (genres.get(g) || 0) + 1);
+    for (const c of e.countries || []) countries.set(c, (countries.get(c) || 0) + 1);
     if (e.year) decades.set(Math.floor(e.year / 10) * 10, (decades.get(Math.floor(e.year / 10) * 10) || 0) + 1);
   }
   const genreOpts = [["", "Все жанры"], ...[...genres].sort((a, b) => b[1] - a[1]).map(([g, n]) => [g, `${g[0].toUpperCase() + g.slice(1)} · ${n}`])];
+  const ours = films.filter(isOurs).length;
+  const countryOpts = [["", "Все страны"], ...(ours ? [[OURS, `Отечественные · ${ours}`]] : []),
+    ...[...countries].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ru")).map(([c, n]) => [c, `${c} · ${n}`])];
   const decadeOpts = [["", "Все годы"], ...[...decades].sort((a, b) => b[0] - a[0]).map(([d, n]) => [d, `${d}-е · ${n}`])];
   const sources = state.cat.sources;
   catalogView.innerHTML = `
@@ -756,6 +768,7 @@ function buildCatalog() {
     </div>
     <div class="filters">
       <span class="sel"><select data-f="genre" aria-label="Жанр">${options(genreOpts, state.filter.genre)}</select></span>
+      <span class="sel"><select data-f="country" aria-label="Страна">${options(countryOpts, state.filter.country)}</select></span>
       <span class="sel"><select data-f="decade" aria-label="Годы">${options(decadeOpts, state.filter.decade)}</select></span>
       <span class="sel"><select data-f="rating" aria-label="Рейтинг">${options(RATINGS, state.filter.rating)}</select></span>
       <span class="sel"><select data-f="mark" aria-label="Отметки">${options(MARKS, state.filter.mark)}</select></span>
@@ -812,7 +825,7 @@ function buildCatalog() {
   $$("button", size).forEach((b) => b.addEventListener("click", () => setZoom(zoomAt + +b.dataset.zoom, true)));
   setZoom(zoomAt);
   $("#reset").addEventListener("click", () => {
-    Object.assign(state.filter, { q: "", src: "", genre: "", decade: "", rating: "", mark: "", coll: "", sort: "" });
+    Object.assign(state.filter, { q: "", src: "", genre: "", country: "", decade: "", rating: "", mark: "", coll: "", sort: "" });
     $("#q").value = "";
     syncControls();
     applyFilters();
@@ -839,7 +852,7 @@ function syncControls() {
 
 // Поиск под включёнными фильтрами (жанр, годы, отметки, папка) находит меньше — и фильтры легко забыть, они
 // сохраняются в адресе. Тогда под заголовком «Фильмы» — сколько скрыто и кнопка «Искать без фильтров».
-const FILTER_NAMES = { src: "папка", genre: "жанр", decade: "годы", rating: "рейтинг", mark: "отметки", coll: "коллекция" };
+const FILTER_NAMES = { src: "папка", genre: "жанр", country: "страна", decade: "годы", rating: "рейтинг", mark: "отметки", coll: "коллекция" };
 function hiddenByFilters(words, shown) {
   $("#filter-hint")?.remove();
   const f = state.filter, on = Object.keys(FILTER_NAMES).filter((k) => f[k]);
@@ -882,6 +895,7 @@ function filterBy(words) {
   for (const e of pool(words)) {
     if (f.src && !e.files.some((x) => x.src === f.src)) continue;
     if (f.genre && !e.genres.includes(f.genre)) continue;
+    if (f.country && !inCountry(e, f.country)) continue;
     if (f.decade && !(e.year >= +f.decade && e.year < +f.decade + 10)) continue;
     if (f.rating && !((e.kp || 0) >= +f.rating)) continue;
     const m = mark(e.key);
@@ -1058,6 +1072,22 @@ function showCatalog(params) {
 
 // ---------------------------------------------------------------- карточка фильма
 
+/** «Назад» и «Вперёд» возвращают страницу такой, какой её оставили (жалоба пользователя 29.12: из карточки актёра —
+ *  то наверх, то к списку актёров). visit — состояние открытой страницы: y — прокрутка, season — сезон, cast / coll —
+ *  раскрытые сетки, facts, filmo; у каждой записи истории браузера своё. Новый переход — сверху и с начала. Прокрутку
+ *  браузера отключаем: он возвращал её до того, как сайт нарисует страницу, и они перебивали друг друга.
+ *  Каталог — отдельно (catalogScroll): туда возвращает и ссылка «Каталог». */
+history.scrollRestoration = "manual";
+const visits = new Map();  // id записи истории (history.state.visit) → visit
+let visit = {};
+function enterVisit() {
+  if (!pageView.hidden) visit.y = window.scrollY;  // страница, с которой уходим
+  let id = history.state?.visit;
+  if (!id) history.replaceState({ visit: (id = Math.random()) }, "");
+  if (!visits.has(id)) visits.set(id, {});
+  return (visit = visits.get(id));
+}
+
 function openPage(html, title) {
   if (!catalogView.hidden) state.catalogScroll = window.scrollY;
   catalogView.hidden = true;
@@ -1128,7 +1158,7 @@ function showFilm(key) {
       ${p ? `<div class="backdrop"><img src="${p}" alt=""></div>` : ""}
       ${crumbs()}
       <div class="hero">
-        <div class="poster-big">${p ? `<img src="${p}" alt="">` : `<div class="slate"><b>${esc(e._title)}</b><span>${esc(e.year || "")}</span></div>`}</div>
+        ${posterBig(p, "film", e.id) || `<div class="poster-big"><div class="slate"><b>${esc(e._title)}</b><span>${esc(e.year || "")}</span></div></div>`}
         <div>
           <div class="kicker">${esc(e.genres.join(" · ") || "фильм")}</div>
           <h1>${esc(e.ru || e.orig || e._title)}</h1>
@@ -1218,7 +1248,7 @@ function showFilm(key) {
 
 // -- страница сериала: шапка как у фильма, сезоны вкладками, серии списком (с Кинопоиска; каких файлов нет — серым)
 
-function showSeries(key, season = undefined) {
+function showSeries(key) {
   const e = state.byKey.get(key);
   if (!e || !isSeries(e)) return openPage(`${crumbs()}<div class="empty"><b>Сериал не найден</b>Возможно, папку удалили или переименовали — обновите каталог</div>`);
   markKind("series");
@@ -1236,7 +1266,7 @@ function showSeries(key, season = undefined) {
   // Открыть сезон, где остановились; иначе первый с файлами.
   const r = state.positions[key], rf = r && e.files.find((f) => fileKey(f) === r.file);
   const tabs = [...model.seasons.map((x) => ({ s: x.s, eps: x.eps })), ...(model.extras.length ? [{ extras: true }] : [])];
-  let cur = season !== undefined ? season : tabs.findIndex((t) => !t.extras && rf && t.s === (rf.s ?? null));
+  let cur = visit.season ?? tabs.findIndex((t) => !t.extras && rf && t.s === (rf.s ?? null));
   if (cur < 0 || cur >= tabs.length) cur = Math.max(0, tabs.findIndex((t) => t.extras || t.eps.some((x) => x.files.length)));
 
   openPage(`
@@ -1244,7 +1274,7 @@ function showSeries(key, season = undefined) {
       ${p ? `<div class="backdrop"><img src="${p}" alt=""></div>` : ""}
       ${crumbs()}
       <div class="hero">
-        <div class="poster-big">${p ? `<img src="${p}" alt="">` : `<div class="slate"><b>${esc(e._title)}</b><span>${esc(seriesYears(e))}</span></div>`}</div>
+        ${posterBig(p, "film", e.id) || `<div class="poster-big"><div class="slate"><b>${esc(e._title)}</b><span>${esc(seriesYears(e))}</span></div></div>`}
         <div>
           <div class="kicker">${esc(["сериал", ...e.genres].join(" · "))}</div>
           <h1>${esc(e.ru || e.orig || e._title)}</h1>
@@ -1342,7 +1372,7 @@ function showSeries(key, season = undefined) {
     drawEps();
   };
   $$("[data-tab]", page).forEach((b) => b.addEventListener("click", () => {
-    cur = +b.dataset.tab;
+    cur = visit.season = +b.dataset.tab;
     $$("[data-tab]", page).forEach((x) => x.classList.toggle("active", x === b));
     drawEps();
   }));
@@ -3002,7 +3032,7 @@ function personCollection(pid, bio) {
 const foldObservers = {};  // по id сетки: наблюдатель прежней страницы отключается при следующей
 function foldGrid(grid, btn, count, label) {
   const cards = [...grid.children];
-  let open = false;
+  let open = !!visit[grid.id];
   const fit = () => {
     // Браузер отдаёт размеры столбцов («168px 168px …»); нет раскладки (тест, скрытая вкладка) — 6
     const cols = getComputedStyle(grid).gridTemplateColumns.split(" ").filter((x) => x.endsWith("px")).length || 6;
@@ -3011,7 +3041,7 @@ function foldGrid(grid, btn, count, label) {
     btn.hidden = open || cards.length <= shown;
     btn.textContent = label(cards.length);
   };
-  btn.addEventListener("click", () => { open = true; fit(); });
+  btn.addEventListener("click", () => { open = visit[grid.id] = true; fit(); });
   foldObservers[grid.id]?.disconnect();
   if (window.ResizeObserver) {
     foldObservers[grid.id] = new ResizeObserver(() => !open && fit());
@@ -3054,7 +3084,7 @@ async function showPerson(pid, refresh = false) {
       <article class="page">
         ${crumbs()}
         <div class="hero person">
-          <div class="poster-big portrait"><img src="/photos/${pid}.jpg${refresh ? `?t=${Date.now()}` : ""}" alt=""></div>
+          ${posterBig(`/photos/${pid}.jpg${refresh ? `?t=${Date.now()}` : ""}`, "person", pid)}
           <div>
             <div class="kicker">${esc(bio?.profession?.split(",").slice(0, 3).join(" · ") || "В нашей коллекции")}</div>
             <h1>${esc(name)}</h1>
@@ -3065,8 +3095,8 @@ async function showPerson(pid, refresh = false) {
             </div>
             ${status || ""}
             ${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>` : ""}
-            ${bio?.facts?.length ? `<ul class="trivia" id="trivia">${bio.facts.slice(0, 4).map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
-              ${bio.facts.length > 4 ? `<button class="btn ghost small more-btn" id="more-facts">Ещё ${bio.facts.length - 4}</button>` : ""}` : ""}
+            ${bio?.facts?.length ? `<ul class="trivia" id="trivia">${bio.facts.slice(0, visit.facts ? undefined : 4).map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
+              ${bio.facts.length > 4 && !visit.facts ? `<button class="btn ghost small more-btn" id="more-facts">Ещё ${bio.facts.length - 4}</button>` : ""}` : ""}
           </div>
         </div>
         ${coll.length ? `<section class="section"><h2>В нашей коллекции <small>${filmsWord(coll.length)}</small></h2>
@@ -3076,6 +3106,7 @@ async function showPerson(pid, refresh = false) {
       </article>`, name);
     const page = pageView;
     $("#more-facts", page)?.addEventListener("click", (ev) => {
+      visit.facts = true;
       $("#trivia", page).innerHTML = bio.facts.map((f) => `<li>${esc(f)}</li>`).join("");
       ev.currentTarget.remove();
     });
@@ -3119,9 +3150,10 @@ function renderFilmography(bio) {
     list.sort((a, b) => sortYear(b) - sortYear(a));
     return { label, list, ours: list.filter((r) => r.e).length };
   }).sort((a, b) => b.ours - a.ours || b.list.length - a.list.length);
-  let active = 0, onlyOurs = false, limit = 60;
+  let { active, onlyOurs, limit } = visit.filmo || { active: 0, onlyOurs: false, limit: 60 };
   const body = $("#filmo-body");
   const draw = () => {
+    visit.filmo = { active, onlyOurs, limit };
     const t = tabs[active];
     const rows = onlyOurs ? t.list.filter((r) => r.e) : t.list;
     body.innerHTML = `
@@ -4009,15 +4041,54 @@ async function showSetup(step) {
   }
 }
 
+// ---------------------------------------------------------------- обложка и фото в полном размере
+
+/** Обложка на странице фильма (сериала) и фото на странице персоны — кнопка: клик открывает оригинал (openFull). */
+const posterBig = (src, kind, id) => src && `<button class="poster-big${kind === "person" ? " portrait" : ""}" data-full="/full/${kind}/${id}.jpg" title="Открыть в полном размере"><img src="${src}" alt=""></button>`;
+
+/** Просьба пользователя 29.12: картинка поверх страницы — сразу та, что на странице (360px), затем вместо неё оригинал
+ *  с Кинопоиска. Он крупнее окна — клик переключает «по окну» / 1:1. Закрыть — клик мимо, Esc, «Назад». */
+function openFull(btn) {
+  const d = document.createElement("dialog"), full = new Image();
+  d.className = "fullimg";
+  d.innerHTML = `<img src="${esc($("img", btn).src)}" alt=""><p>Загружаю оригинал…</p>`;
+  full.onload = () => {
+    $("img", d).replaceWith(full);
+    $("p", d).remove();
+    d.classList.toggle("zoomable", full.naturalWidth > full.clientWidth);
+  };
+  full.onerror = () => ($("p", d).textContent = "Кинопоиск не отдал картинку в полном размере");
+  full.src = btn.dataset.full;
+  d.addEventListener("click", (ev) => {
+    if (ev.target !== full || !d.classList.contains("zoomable")) return d.close();
+    const r = full.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width, y = (ev.clientY - r.top) / r.height;
+    if (d.classList.toggle("actual")) d.scrollTo(full.offsetWidth * x - d.clientWidth / 2, full.offsetHeight * y - d.clientHeight / 2);
+  });
+  d.addEventListener("close", () => d.remove());
+  document.body.append(d);
+  d.showModal();
+}
+document.addEventListener("click", (ev) => {
+  const btn = ev.target.closest?.("[data-full]");
+  if (btn && $("img", btn).src !== NO_PHOTO) openFull(btn);
+});
+
 // ---------------------------------------------------------------- маршруты и общие обработчики
 
 function route() {
+  $("dialog.fullimg")?.close();
   const h = location.hash || "#/";
   const [path, query] = h.slice(1).split("?");
-  let m;
   $("#admin-btn").classList.toggle("active", path.startsWith("/admin"));
   if (!state.cat) return;
+  const v = enterVisit(), y = v.y;
   if (path === "/" || path === "") return showCatalog(new URLSearchParams(query || ""));
+  const drawn = showPage(path);  // персона, админка — после ответа сервера
+  if (y) Promise.resolve(drawn).then(() => visit === v && window.scrollTo(0, y));
+}
+
+function showPage(path) {
+  let m;
   if ((m = /^\/film\/(.+)$/.exec(path))) return showFilm(decodeURIComponent(m[1]));
   if ((m = /^\/series\/(.+)$/.exec(path))) return showSeries(decodeURIComponent(m[1]));
   if ((m = /^\/person\/(\d+)$/.exec(path))) return showPerson(+m[1]);

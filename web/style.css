@@ -473,6 +473,17 @@ table.films { width: 100%; border-collapse: collapse; font-size: 14px; }
 .hero .poster-big { position: relative; align-self: start; border-radius: var(--radius); overflow: hidden; aspect-ratio: 2 / 3;
   background: var(--surface); box-shadow: 0 0 0 1px rgba(255, 207, 122, .14), 0 40px 80px -30px rgba(0, 0, 0, .95), 0 0 90px -30px rgba(243, 168, 59, .35); }
 .hero .poster-big img { width: 100%; height: 100%; object-fit: cover; }
+button.poster-big { display: block; width: 100%; padding: 0; border: 0; cursor: zoom-in; }
+
+/* Обложка или фото в полном размере (openFull): по окну; .actual — 1:1 с прокруткой */
+.fullimg { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; outline: 0;
+  background: rgba(8, 6, 5, .94); overflow: auto; overscroll-behavior: contain; cursor: zoom-out; }
+.fullimg[open] { display: grid; animation: fade .2s; }
+.fullimg img { margin: auto; max-width: 96vw; max-height: 96dvh; min-width: min(360px, 96vw); object-fit: contain; }
+.fullimg.zoomable img { cursor: zoom-in; }
+.fullimg.actual img { max-width: none; max-height: none; cursor: zoom-out; }
+.fullimg p { position: fixed; left: 0; right: 0; bottom: 18px; margin: 0; text-align: center; font-size: 14px; color: var(--text);
+  text-shadow: 0 1px 4px #000; }
 .kicker { font: 700 14px/1.3 var(--cond); letter-spacing: .22em; text-transform: uppercase; color: var(--amber); }
 .hero h1 { margin: 12px 0 0; font: 400 clamp(40px, 5.6vw, 78px)/.98 var(--display); letter-spacing: -.01em; text-wrap: balance; }
 .hero .orig { margin-top: 10px; font-size: clamp(17px, 1.8vw, 22px); color: var(--muted); font-style: italic; }

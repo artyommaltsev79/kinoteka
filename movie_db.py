@@ -38,6 +38,9 @@ API = "https://kinopoiskapiunofficial.tech"
 
 VIDEO_EXT = {".mkv", ".avi", ".mp4", ".m4v", ".mov", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".vob", ".iso"}
 DISC_DIRS = {"BDMV", "VIDEO_TS"}
+# Видеофайл меньше — не фильм: клипы и CD-Extra из музыкальных альбомов, ролики. Самый мелкий файл фильма — 417 МБ
+# (часть «Антикиллера 2»), самый крупный клип — 111 МБ (замер 26.12). Серий не касается: у «Бена и Холли» — 127 МБ.
+FILM_MIN_SIZE = 200 * 10**6
 TYPE_PENALTY = {"VIDEO": 0.1, "TV_SERIES": 0.2, "MINI_SERIES": 0.2, "TV_SHOW": 0.2}
 SERIES_TYPES = {"TV_SERIES", "MINI_SERIES", "TV_SHOW"}  # для папки с сериями остальные типы — со штрафом 0.2
 MATCH_THRESHOLD = 0.75  # ниже — «не найдено»
@@ -455,6 +458,7 @@ class Scanner:
         self.film_dirs = set(film_dirs)
         self.items = []
         self.shows = []   # [Show] — папки с сериями
+        self.small = []   # (путь, размер) — видео меньше FILM_MIN_SIZE, в каталог не попадают
         self.loose = []   # файлы прямо в папке сериалов, вне папки сериала — не разбираются
         smbclient.register_session(cfg["server"], username=cfg["username"], password=cfg["password"])
 
@@ -510,6 +514,9 @@ class Scanner:
         for f in videos:
             r = f"{rel}/{f.name}" if rel else f.name
             st = f.stat()
+            if st.st_size < FILM_MIN_SIZE:
+                self.small.append((r, st.st_size))
+                continue
             self.items.append(Item(self.share, r, "file", parse_name(f.name, True), size=st.st_size, mtime=int(st.st_mtime)))
         for d in sorted(dirs, key=lambda d: d.name):
             if d.name in self.exclude or SYSTEM_DIR_RE.match(d.name) or JUNK_RE.search(d.name):
@@ -1441,6 +1448,10 @@ def main():
         loose += [(f"{src['share']}/{rel}", why) for rel, why in scanner.loose]
         print(f"{src['share']}: найдено видео {len(scanner.items)}, серий {sum(len(s.episodes) for s in scanner.shows)}"
               f" (папок с сериями {len(scanner.shows)})")
+        if scanner.small:
+            print(f"  пропущено видео меньше {FILM_MIN_SIZE // 10**6} МБ (клипы, ролики): {len(scanner.small)}")
+            for rel, size in scanner.small:
+                print(f"    – {src['share']}/{rel} ({size / 10**6:.0f} МБ)")
         if args.dry_run:
             for it in scanner.items:
                 fb = f"  ⇐ {it.fallback}" if it.fallback else ""

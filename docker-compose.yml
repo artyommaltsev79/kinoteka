@@ -4,7 +4,7 @@
 # build и запускать docker compose up -d --build.
 services:
   kinoteka:
-    image: ghcr.io/artyommaltsev79/kinoteka:latest   # или версия, например :1.1
+    image: ghcr.io/artyommaltsev79/kinoteka:latest   # или версия, например :1.2
     # build: .
     container_name: kinoteka
     restart: unless-stopped

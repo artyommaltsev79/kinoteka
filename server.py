@@ -237,6 +237,21 @@ def download(url, path):
     return True
 
 
+def original_image(kind, kp_id):
+    """Адрес обложки (film) или фото персоны (person) в полном размере. st.kp.yandex.net переадресует на хранилище
+    картинок Яндекса, последняя часть адреса там — размер (x1000, 360); «orig» — загруженный оригинал. Лимит API не тратит."""
+    name = {"film": f"film_big/{kp_id}.jpg", "person": f"actor_iphone/iphone360_{kp_id}.jpg"}[kind]
+    req = urllib.request.Request(f"https://st.kp.yandex.net/images/{name}", method="HEAD")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            url = r.url
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise ApiError(502, f"Кинопоиск не отдал картинку: {e}")
+    if "/get-kinopoisk-image/" not in url:  # заглушка no-poster.gif
+        raise ApiError(404, "На Кинопоиске нет этой картинки")
+    return url.rsplit("/", 1)[0] + "/orig"
+
+
 # -- факты биографии без повторов. Кинопоиск отдаёт и точные повторы, и почти точные (другие кавычки, точка в
 # конце, одна буква: «Даг»/«Дуг» у Брэда Питта), и пересказ — короткую версию, целиком вошедшую в более полный факт
 # (у ДиКаприо). Разные, но похожие факты («Заслуженный артист РСФСР» и «Народный артист РСФСР») — не повтор.
@@ -2478,6 +2493,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(mdb.POSTERS_DIR / f"{m[1]}.jpg", "max-age=2592000")
             if m := re.fullmatch(r"/photos/(\d+)\.jpg", path):
                 return self.photo(m[1])
+            if m := re.fullmatch(r"/full/(film|person)/(\d+)\.jpg", path):
+                return self.redirect_image(original_image(m[1], m[2]), "max-age=86400")
             if path == "/api/catalog":
                 if not mdb.CATALOG_FILE.exists():  # новая установка: каталог ещё не собирали — сайт покажет, с чего начать
                     return self.send_json({"films": [], "series": [], "sources": [], "persons": {}, "empty": True})
@@ -2625,8 +2642,13 @@ class Handler(BaseHTTPRequestHandler):
         p = PHOTOS_DIR / f"{pid}.jpg"
         if p.exists():
             return self.send_file(p, "max-age=2592000")
+        self.redirect_image(f"https://st.kp.yandex.net/images/actor_iphone/iphone360_{pid}.jpg")
+
+    def redirect_image(self, url, cache=None):
         self.send_response(302)
-        self.send_header("Location", f"https://st.kp.yandex.net/images/actor_iphone/iphone360_{pid}.jpg")
+        self.send_header("Location", url)
+        if cache:
+            self.send_header("Cache-Control", cache)
         self.send_header("Content-Length", "0")
         self.end_headers()
 

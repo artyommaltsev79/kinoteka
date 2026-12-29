@@ -31,7 +31,7 @@ def main():
     facts = [
         ("фильмов", r"\*\*(\d[\d ]*) фильм", len(films)),
         ("сериалов", r"и (\d+) сериал", len(series)),
-        ("файлов серий", r"\((\d[\d ]*) файлов серий", sum(len(s["files"]) for s in series)),
+        ("файлов серий", r"\((\d[\d ]*) файл(?:а|ов)? серий", sum(len(s["files"]) for s in series)),
         ("ТБ (десятичных)", r"~(\d+) ТБ", round(sum(f.get("size") or 0 for e in films + series for f in e["files"]) / 1e12)),
         ("тыс. персон", r"\*\*(\d+(?:,\d)?) тыс\. персон", thousands(len(cat.get("persons") or {}))),
         ("тыс. с фото и биографией", r"у (\d+(?:,\d)?) тыс\. — фото", thousands(sum(1 for p in persons.values() if not p.get("missing")))),
